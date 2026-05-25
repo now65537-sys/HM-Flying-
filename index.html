@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-select=none">
+    <title>HM Flying - Classic Edition</title>
+    
+    <link rel="icon" type="image/png" href="https://pin.it/e8qS3HBfI/48/rocket.png">
+    <link rel="apple-touch-icon" href="https://pin.it/e8qS3HBfI/192/rocket.png">
+
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body {
+            background-color: #111;
+            font-family: 'Arial', sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 360px;
+            height: 100vh;
+            max-height: 640px;
+            background-color: #70c5ce;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background-color: rgba(0, 0, 0, 0.45);
+            color: white;
+            z-index: 10;
+            transition: opacity 0.2s ease;
+            text-align: center;
+            padding: 20px;
+        }
+        .hidden {
+            display: none !important;
+            opacity: 0;
+            pointer-events: none;
+        }
+        h1 {
+            font-size: 42px;
+            color: #f39c12;
+            text-shadow: 3px 3px 0px #000;
+            margin-bottom: 10px;
+        }
+        p {
+            font-size: 16px;
+            margin-bottom: 30px;
+            text-shadow: 1px 1px 2px #000;
+        }
+        .btn {
+            background-color: #2ecc71;
+            color: white;
+            border: 3px solid #1e7e43;
+            border-radius: 8px;
+            padding: 12px 34px;
+            font-size: 22px;
+            font-weight: bold;
+            cursor: pointer;
+            box-shadow: 0 5px 0px #1e7e43;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.5);
+        }
+        .btn:active {
+            transform: translateY(4px);
+            box-shadow: 0 1px 0px #1e7e43;
+        }
+        #score-display {
+            position: absolute;
+            top: 20px;
+            width: 100%;
+            text-align: center;
+            font-size: 48px;
+            font-weight: bold;
+            color: white;
+            text-shadow: 3px 3px 0px #000;
+            z-index: 5;
+        }
+        .score-board {
+            background: rgba(0, 0, 0, 0.6);
+            border: 3px solid #f39c12;
+            border-radius: 12px;
+            padding: 20px 40px;
+            margin-bottom: 25px;
+            font-size: 20px;
+        }
+        .score-board div {
+            margin: 8px 0;
+        }
+        .score-val {
+            color: #f1c40f;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="score-display">0</div>
+
+        <div id="start-screen" class="screen">
+            <h1>HM Flying</h1>
+            <p>Tap Screen to Fly & Jump<br>Avoid the randomized pillars!</p>
+            <button id="start-btn" class="btn">PLAY</button>
+        </div>
+
+        <div id="gameover-screen" class="screen hidden">
+            <h1>Game Over</h1>
+            <div class="score-board">
+                <div>Score: <span id="final-score" class="score-val">0</span></div>
+                <div>Best: <span id="best-score" class="score-val">0</span></div>
+            </div>
+            <button id="restart-btn" class="btn">PLAY AGAIN</button>
+        </div>
+
+        <canvas id="gameCanvas"></canvas>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const container = document.getElementById('game-container');
+
+        const startScreen = document.getElementById('start-screen');
+        const gameoverScreen = document.getElementById('gameover-screen');
+        const scoreDisplay = document.getElementById('score-display');
+        const finalScore = document.getElementById('final-score');
+        const bestScore = document.getElementById('best-score');
+        const startBtn = document.getElementById('start-btn');
+        const restartBtn = document.getElementById('restart-btn');
+
+        function resize() {
+            canvas.width = container.clientWidth;
+            canvas.height = container.clientHeight;
+        }
+        resize();
+        window.addEventListener('resize', resize);
+
+        let gameState = 'START'; 
+        let score = 0;
+        let highscore = localStorage.getItem('hm_highscore') || 0;
+        let animationFrameId;
+
+        const GRAVITY = 0.4;
+        const JUMP_STRENGTH = -7.5;
+        const GAME_SPEED = 2.5;
+        const PILLAR_SPAWN_RATE = 100; 
+        const GAP_HEIGHT = 160;        
+
+        let bird = {
+            x: 60,
+            y: 0,
+            radius: 14,
+            velocity: 0,
+            
+            draw: function() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                
+                let rotation = Math.min(Math.max(this.velocity * 0.04, -0.4), 0.4);
+                ctx.rotate(rotation);
+
+                // ဒုံးပျံ ပင်မကိုယ်ထည် (Silver/White Body)
+                ctx.beginPath();
+                ctx.ellipse(0, 0, 20, 11, 0, 0, Math.PI * 2);
+                ctx.fillStyle = '#e0e0e0';
+                ctx.fill();
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = '#333';
+                ctx.stroke();
+
+                // ဒုံးပျံထိပ်ဖူး (Red Nose Cone)
+                ctx.beginPath();
+                ctx.moveTo(12, -9);
+                ctx.quadraticCurveTo(25, 0, 12, 9);
+                ctx.closePath();
+                ctx.fillStyle = '#f44336';
+                ctx.fill();
+                ctx.stroke();
+
+                // ဒုံးပျံ အမြီးအတောင်ပံ (Red Tail Fins)
+                ctx.beginPath();
+                ctx.moveTo(-12, -7);
+                ctx.lineTo(-22, -14);
+                ctx.lineTo(-17, 0);
+                ctx.lineTo(-22, 14);
+                ctx.lineTo(-12, 7);
+                ctx.closePath();
+                ctx.fillStyle = '#d32f2f';
+                ctx.fill();
+                ctx.stroke();
+
+                // မှန်ပြတင်းပေါက် (Blue Window)
+                ctx.beginPath();
+                ctx.arc(2, 0, 4, 0, Math.PI * 2);
+                ctx.fillStyle = '#00bcd4';
+                ctx.fill();
+                ctx.stroke();
+
+                // ဒုံးပျံအနောက်က ထွက်တဲ့ မီးတောက် (Engine Flame)
+                if (gameState === 'PLAYING') {
+                    ctx.beginPath();
+                    ctx.moveTo(-20, -4);
+                    let flameLength = -28 - (Math.random() * 8) - (this.velocity < 0 ? 6 : 0);
+                    ctx.lineTo(flameLength, 0);
+                    ctx.lineTo(-20, 4);
+                    ctx.closePath();
+                    ctx.fillStyle = Math.random() > 0.5 ? '#ff9800' : '#ff5722';
+                    ctx.fill();
+                }
+
+                ctx.restore();
+            },
+            
+            update: function() {
+                this.velocity += GRAVITY;
+                this.y += this.velocity;
+
+                if (this.y + this.radius > canvas.height) {
+                    this.y = canvas.height - this.radius;
+                    gameOver();
+                }
+                if (this.y - this.radius < 0) {
+                    this.y = this.radius;
+                    this.velocity = 0;
+                }
+            },
+            
+            jump: function() {
+                this.velocity = JUMP_STRENGTH;
+            }
+        };
+
+        let pillars = [];
+        let frameCount = 0;
+
+        // Classic Pipes Style with Shadows & Highlights
+        class Pillar {
+            constructor() {
+                this.x = canvas.width;
+                this.width = 65;
+                this.topHeight = Math.floor(Math.random() * (canvas.height - GAP_HEIGHT - 120)) + 60;
+                this.bottomY = this.topHeight + GAP_HEIGHT;
+                this.bottomHeight = canvas.height - this.bottomY;
+                this.passed = false;
+            }
+
+            draw() {
+                const MAIN_GREEN = '#73bf2e';
+                const DARK_BORDER = '#533842';
+                const LIGHT_GREEN = '#9ce659';  
+                const SHADOW_GREEN = '#558022'; 
+
+                ctx.strokeStyle = DARK_BORDER;
+                ctx.lineWidth = 3;
+
+                // TOP PILLAR
+                ctx.fillStyle = MAIN_GREEN;
+                ctx.fillRect(this.x, 0, this.width, this.topHeight);
+                ctx.strokeRect(this.x, -5, this.width, this.topHeight + 5);
+
+                ctx.fillStyle = SHADOW_GREEN;
+                ctx.fillRect(this.x + this.width - 12, 0, 8, this.topHeight - 26);
+                ctx.fillStyle = LIGHT_GREEN;
+                ctx.fillRect(this.x + 4, 0, 6, this.topHeight - 26);
+                ctx.fillRect(this.x + 14, 0, 3, this.topHeight - 26);
+
+                ctx.fillStyle = MAIN_GREEN;
+                ctx.fillRect(this.x - 4, this.topHeight - 26, this.width + 8, 26);
+                ctx.strokeRect(this.x - 4, this.topHeight - 26, this.width + 8, 26);
+
+                ctx.fillStyle = SHADOW_GREEN;
+                ctx.fillRect(this.x + this.width - 12, this.topHeight - 23, 12, 20);
+                ctx.fillStyle = LIGHT_GREEN;
+                ctx.fillRect(this.x, this.topHeight - 23, 6, 20);
+                ctx.fillRect(this.x + 10, this.topHeight - 23, 3, 20);
+
+                // BOTTOM PILLAR
+                ctx.fillStyle = MAIN_GREEN;
+                ctx.fillRect(this.x, this.bottomY, this.width, this.bottomHeight);
+                ctx.strokeRect(this.x, this.bottomY, this.width, this.bottomHeight + 5);
+
+                ctx.fillStyle = SHADOW_GREEN;
+                ctx.fillRect(this.x + this.width - 12, this.bottomY + 26, 8, this.bottomHeight - 26);
+                ctx.fillStyle = LIGHT_GREEN;
+                ctx.fillRect(this.x + 4, this.bottomY + 26, 6, this.bottomHeight - 26);
+                ctx.fillRect(this.x + 14, this.bottomY + 26, 3, this.bottomHeight - 26);
+
+                ctx.fillStyle = MAIN_GREEN;
+                ctx.fillRect(this.x - 4, this.bottomY, this.width + 8, 26);
+                ctx.strokeRect(this.x - 4, this.bottomY, this.width + 8, 26);
+
+                ctx.fillStyle = SHADOW_GREEN;
+                ctx.fillRect(this.x + this.width - 12, this.bottomY + 3, 12, 20);
+                ctx.fillStyle = LIGHT_GREEN;
+                ctx.fillRect(this.x, this.bottomY + 3, 6, 20);
+                ctx.fillRect(this.x + 10, this.bottomY + 3, 3, 20);
+            }
+
+            update() {
+                this.x -= GAME_SPEED;
+            }
+
+            collidesWith(obj) {
+                let closestTopX = Math.max(this.x, Math.min(obj.x, this.x + this.width));
+                let closestTopY = Math.max(0, Math.min(obj.y, this.topHeight));
+                let distTopX = obj.x - closestTopX;
+                let distTopY = obj.y - closestTopY;
+                let distanceTop = Math.sqrt((distTopX * distTopX) + (distTopY * distTopY));
+
+                let closestBotX = Math.max(this.x, Math.min(obj.x, this.x + this.width));
+                let closestBotY = Math.max(this.bottomY, Math.min(obj.y, this.bottomY + this.bottomHeight));
+                let distBotX = obj.x - closestBotX;
+                let distBotY = obj.y - closestBotY;
+                let distanceBot = Math.sqrt((distBotX * distBotX) + (distBotY * distBotY));
+
+                return (distanceTop < obj.radius || distanceBot < obj.radius);
+            }
+        }
+
+        function triggerJump() {
+            if (gameState === 'PLAYING') {
+                bird.jump();
+            }
+        }
+
+        window.addEventListener('touchstart', function(e) {
+            if(e.target.tagName !== 'BUTTON') {
+                e.preventDefault(); 
+                triggerJump();
+            }
+        }, { passive: false });
+
+        window.addEventListener('mousedown', function(e) {
+            if(e.target.tagName !== 'BUTTON') {
+                triggerJump();
+            }
+        });
+
+        function initGame() {
+            bird.y = canvas.height / 2;
+            bird.velocity = 0;
+            pillars = [];
+            score = 0;
+            frameCount = 0;
+            scoreDisplay.textContent = score;
+        }
+
+        function gameLoop() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Background Sky Gradient
+            let skyGrad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            skyGrad.addColorStop(0, '#70c5ce');
+            skyGrad.addColorStop(1, '#50a5ae');
+            ctx.fillStyle = skyGrad;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            bird.update();
+            bird.draw();
+
+            if (frameCount % PILLAR_SPAWN_RATE === 0) {
+                pillars.push(new Pillar());
+            }
+
+            for (let i = pillars.length - 1; i >= 0; i--) {
+                pillars[i].update();
+                pillars[i].draw();
+
+                if (pillars[i].collidesWith(bird)) {
+                    gameOver();
+                    return;
+                }
+
+                if (!pillars[i].passed && pillars[i].x + pillars[i].width < bird.x) {
+                    pillars[i].passed = true;
+                    score++;
+                    scoreDisplay.textContent = score;
+                }
+
+                if (pillars[i].x + pillars[i].width < 0) {
+                    pillars.splice(i, 1);
+                }
+            }
+
+            frameCount++;
+            if (gameState === 'PLAYING') {
+                animationFrameId = requestAnimationFrame(gameLoop);
+            }
+        }
+
+        function startGame() {
+            gameState = 'PLAYING';
+            startScreen.classList.add('hidden');
+            gameoverScreen.classList.add('hidden');
+            scoreDisplay.classList.remove('hidden');
+            resize(); 
+            initGame();
+            bird.y = canvas.height / 3; 
+            bird.velocity = -2; 
+            gameLoop();
+        }
+
+        function gameOver() {
+            gameState = 'GAMEOVER';
+            cancelAnimationFrame(animationFrameId);
+            
+            if (score > highscore) {
+                highscore = score;
+                localStorage.setItem('hm_highscore', highscore);
+            }
+
+            finalScore.textContent = score;
+            bestScore.textContent = highscore;
+            
+            scoreDisplay.classList.add('hidden');
+            gameoverScreen.classList.remove('hidden');
+        }
+
+        startBtn.addEventListener('click', (e) => { e.stopPropagation(); startGame(); });
+        restartBtn.addEventListener('click', (e) => { e.stopPropagation(); startGame(); });
+        
+        ctx.fillStyle = '#70c5ce';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        bird.y = canvas.height / 2;
+        bird.draw();
+    </script>
+</body>
+</html>
